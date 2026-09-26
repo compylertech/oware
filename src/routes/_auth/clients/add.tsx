@@ -510,7 +510,7 @@ function AddClientPage() {
           externalId: personal.externalId || null,
           submittedOnDate: personal.submittedOn,
           activationDate: personal.submittedOn,
-          activeOnCreation: false,
+          activeOnCreation: true,
           staff: personal.isStaff,
         });
         setClientId(created.id);
@@ -770,9 +770,7 @@ function AddClientPage() {
       // apply-additional-shares needs this service's own UUID (not the
       // Fineract numeric id from accountsSummary), so resolve it via search.
       const existingAccounts = await shareAccountsApi.search({ clientId });
-      const existingAccount = existingAccounts.find(
-        (s) => s.productCode === shareForm.productCode,
-      );
+      const existingAccount = existingAccounts.find((s) => s.productCode === shareForm.productCode);
       if (existingAccount) {
         await shareAccountsApi.applyAdditionalShares(existingAccount.id, {
           requestedShares: Number(shareForm.requestedShares),

@@ -44,7 +44,7 @@ export function SegmentedControl<K extends string>({
               fontWeight: 600,
               fontFamily: FONTS.body,
               color: active ? "#fff" : tokens.textSub,
-              background: active ? tokens.navy : "transparent",
+              background: active ? tokens.navy : tokens.surface,
               border: "none",
               borderLeft: i > 0 ? `1px solid ${tokens.border}` : "none",
               cursor: "pointer",
