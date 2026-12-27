@@ -45,6 +45,8 @@ export type {
 } from "./dashboard";
 export { ledgerApi } from "./ledger";
 export type { LedgerEntry, LedgerEntriesParams, LedgerEntriesPage } from "./ledger";
+export { adminUsersApi, rolesApi, permissionsApi } from "./administration";
+export type { SearchParams as AdminSearchParams } from "./administration";
 
 import { clientsApi } from "./clients";
 import { loanProductsApi, savingsProductsApi, shareProductsApi } from "./products";
@@ -54,6 +56,7 @@ import { referencesApi } from "./references";
 import { transactionOperationsApi } from "./transactionOperations";
 import { dashboardApi } from "./dashboard";
 import { ledgerApi } from "./ledger";
+import { adminUsersApi, rolesApi, permissionsApi } from "./administration";
 
 /** Aggregate API surface grouped by domain. */
 export const api = {
@@ -69,6 +72,9 @@ export const api = {
   transactionOperations: transactionOperationsApi,
   dashboard: dashboardApi,
   ledger: ledgerApi,
+  adminUsers: adminUsersApi,
+  roles: rolesApi,
+  permissions: permissionsApi,
 };
 
 export type Api = typeof api;

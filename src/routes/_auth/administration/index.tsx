@@ -1,11 +1,22 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import { Settings, Shield, Plus, Search, Download, Calendar } from "lucide-react";
+import { Settings, Shield, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { FONTS, tokens } from "@/lib/tokens";
 import { Modal, MField, MInput, MSelect } from "@/components/common/Modal";
 import { Pill, Table, TableCard, Td, Th, THead, Tr, Tabs, Button } from "@/components/patterns";
 import { StatusPill } from "@/components/common/StatusPill";
+import {
+  adminUsersApi,
+  rolesApi,
+  permissionsApi,
+  apiErrorMessage,
+  type AdminUserDto,
+  type AdminUserSummaryDto,
+  type RoleDto,
+  type PermissionDto,
+} from "@/api/backend";
+import { useBackendData, refreshBackendData } from "@/api/useBackendData";
 
 export const Route = createFileRoute("/_auth/administration/")({
   component: AdminPage,
@@ -130,88 +141,63 @@ function SectionHeader({ title, right }: { title: string; right?: React.ReactNod
   );
 }
 
+function userName(u: { firstName?: string | null; lastName?: string | null; email: string }) {
+  const name = [u.firstName, u.lastName].filter(Boolean).join(" ");
+  return name || u.email;
+}
+
 /* ============== Users Tab ============== */
 
-type User = {
-  name: string;
-  id: string;
-  role: string;
-  branch: string;
-  lastLogin: string;
-  status: "Active" | "Suspended" | "Pending";
-};
-
-const INITIAL_USERS: User[] = [
-  {
-    name: "Kwame Asante",
-    id: "USR-001",
-    role: "Super Admin",
-    branch: "All Branches",
-    lastLogin: "Today 09:14",
-    status: "Active",
-  },
-  {
-    name: "Abena Mensah",
-    id: "USR-002",
-    role: "Branch Manager",
-    branch: "Kumasi",
-    lastLogin: "Yesterday 17:32",
-    status: "Active",
-  },
-  {
-    name: "Kofi Boateng",
-    id: "USR-003",
-    role: "Loan Officer",
-    branch: "Head Office",
-    lastLogin: "3 days ago",
-    status: "Active",
-  },
-  {
-    name: "Ama Darko",
-    id: "USR-004",
-    role: "Teller",
-    branch: "Takoradi",
-    lastLogin: "5 days ago",
-    status: "Active",
-  },
-  {
-    name: "Yaw Owusu",
-    id: "USR-005",
-    role: "Auditor",
-    branch: "All Branches",
-    lastLogin: "12 Jun 2026",
-    status: "Suspended",
-  },
-  {
-    name: "Efua Tetteh",
-    id: "USR-006",
-    role: "Data Entry",
-    branch: "Head Office",
-    lastLogin: "Never",
-    status: "Pending",
-  },
-];
+const USERS_KEY = "admin:users";
+const ROLES_KEY = "admin:roles";
 
 function UsersTab() {
-  const [users, setUsers] = useState(INITIAL_USERS);
-  const [inviteOpen, setInviteOpen] = useState(false);
-  const [form, setForm] = useState({
-    name: "",
-    email: "",
-    role: "Loan Officer",
-    branch: "Head Office",
-  });
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
+  const pageSize = 20;
 
-  const toggleStatus = (id: string) => {
-    setUsers((prev) =>
-      prev.map((u) =>
-        u.id === id ? { ...u, status: u.status === "Suspended" ? "Active" : "Suspended" } : u,
-      ),
-    );
-  };
+  const searchKey = `${USERS_KEY}:${query}:${page}`;
+  const fetchUsers = () =>
+    adminUsersApi.search({ query: query || undefined, page, size: pageSize });
+  const { data } = useBackendData(searchKey, fetchUsers);
+  const rows = data?.content ?? [];
+  const totalPages = data?.totalPages ?? 1;
+
+  const { data: roles } = useBackendData(ROLES_KEY, () => rolesApi.list({ size: 200 }));
+  const roleOptions = roles ?? [];
+
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [manageUser, setManageUser] = useState<AdminUserSummaryDto | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  async function toggleActive(u: AdminUserSummaryDto) {
+    setBusyId(u.id);
+    try {
+      if (u.active) await adminUsersApi.deactivate(u.id);
+      else await adminUsersApi.activate(u.id);
+      toast.success(`${userName(u)} ${u.active ? "deactivated" : "activated"}.`);
+      await refreshBackendData(searchKey, fetchUsers);
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   return (
     <>
+      <div style={{ marginBottom: 12 }}>
+        <MInput
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setPage(0);
+          }}
+          placeholder="Search by name or email…"
+          style={{ maxWidth: 320 }}
+        />
+      </div>
+
       <TableCard
         title="System Users"
         actions={
@@ -223,476 +209,709 @@ function UsersTab() {
         <Table>
           <THead>
             <Th>Name</Th>
-            <Th>User ID</Th>
-            <Th>Role</Th>
-            <Th>Branch</Th>
-            <Th>Last Login</Th>
+            <Th>Email</Th>
+            <Th>Default Role</Th>
             <Th>Status</Th>
             <Th>Actions</Th>
           </THead>
           <tbody>
-            {users.map((u) => (
-              <Tr key={u.id} hover>
-                <Td style={{ fontWeight: 300 }}>{u.name}</Td>
-                <Td style={{ fontFamily: FONTS.mono, fontSize: 12, color: "#4A5878" }}>{u.id}</Td>
-                <Td>{u.role}</Td>
-                <Td>{u.branch}</Td>
-                <Td muted>{u.lastLogin}</Td>
-                <Td>
-                  <StatusPill status={u.status} />
-                </Td>
-                <Td>
-                  <button
-                    onClick={() => toast.info(`Edit ${u.name}`)}
-                    style={{
-                      background: "none",
-                      border: "none",
-                      color: "#002663",
-                      fontSize: 13,
-                      fontWeight: 300,
-                      cursor: "pointer",
-                      padding: 0,
-                    }}
-                  >
-                    Edit
-                  </button>
-                  <span style={{ color: tokens.border, margin: "0 8px" }}>·</span>
-                  {u.status === "Suspended" ? (
-                    <button
-                      onClick={() => toggleStatus(u.id)}
-                      style={{
-                        background: "none",
-                        border: "none",
-                        color: "#067647",
-                        fontSize: 13,
-                        fontWeight: 300,
-                        cursor: "pointer",
-                        padding: 0,
-                      }}
-                    >
-                      Activate
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => toggleStatus(u.id)}
-                      style={{
-                        background: "none",
-                        border: "none",
-                        color: "#D92D20",
-                        fontSize: 13,
-                        fontWeight: 300,
-                        cursor: "pointer",
-                        padding: 0,
-                      }}
-                    >
-                      Suspend
-                    </button>
-                  )}
+            {!data ? (
+              <Tr>
+                <Td colSpan={5} muted>
+                  Loading…
                 </Td>
               </Tr>
-            ))}
+            ) : rows.length === 0 ? (
+              <Tr>
+                <Td colSpan={5} muted>
+                  No users found.
+                </Td>
+              </Tr>
+            ) : (
+              rows.map((u) => (
+                <Tr key={u.id} hover>
+                  <Td style={{ fontWeight: 300 }}>{userName(u)}</Td>
+                  <Td style={{ fontFamily: FONTS.mono, fontSize: 12, color: "#4A5878" }}>
+                    {u.email}
+                  </Td>
+                  <Td>{u.defaultRole || "-"}</Td>
+                  <Td>
+                    <StatusPill status={u.active ? "Active" : "Inactive"} />
+                  </Td>
+                  <Td>
+                    <button onClick={() => setManageUser(u)} style={linkBtnStyle("#002663")}>
+                      Manage roles
+                    </button>
+                    <span style={{ color: tokens.border, margin: "0 8px" }}>·</span>
+                    <button
+                      onClick={() => void toggleActive(u)}
+                      disabled={busyId === u.id}
+                      style={linkBtnStyle(u.active ? "#D92D20" : "#067647")}
+                    >
+                      {u.active ? "Deactivate" : "Activate"}
+                    </button>
+                  </Td>
+                </Tr>
+              ))
+            )}
           </tbody>
         </Table>
+        {totalPages > 1 && (
+          <div
+            className="flex items-center justify-end gap-2"
+            style={{ padding: "10px 16px", borderTop: `1px solid ${tokens.border}` }}
+          >
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page <= 0}
+              onClick={() => setPage((p) => p - 1)}
+            >
+              Previous
+            </Button>
+            <span style={{ fontSize: 12, color: tokens.textMuted }}>
+              Page {page + 1} of {totalPages}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page >= totalPages - 1}
+              onClick={() => setPage((p) => p + 1)}
+            >
+              Next
+            </Button>
+          </div>
+        )}
       </TableCard>
 
-      <Modal
+      <InviteUserDialog
         open={inviteOpen}
         onClose={() => setInviteOpen(false)}
-        title="Invite User"
-        maxWidth={460}
-        footer={
-          <>
-            <Button variant="outline" onClick={() => setInviteOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant="success"
-              onClick={() => {
-                setInviteOpen(false);
-                toast.success(`Invite sent to ${form.email || form.name}`);
-                setForm({ name: "", email: "", role: "Loan Officer", branch: "Head Office" });
-              }}
-            >
-              Send Invite
-            </Button>
-          </>
-        }
-      >
-        <MField label="Full Name">
-          <MInput value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        </MField>
-        <MField label="Email">
-          <MInput
-            type="email"
-            value={form.email}
-            onChange={(e) => setForm({ ...form, email: e.target.value })}
-          />
-        </MField>
-        <MField label="Role">
-          <MSelect
-            value={form.role}
-            onChange={(e) => setForm({ ...form, role: e.target.value })}
-            options={[
-              "Super Admin",
-              "Branch Manager",
-              "Loan Officer",
-              "Teller",
-              "Auditor",
-              "Data Entry",
-            ]}
-          />
-        </MField>
-        <MField label="Branch">
-          <MSelect
-            value={form.branch}
-            onChange={(e) => setForm({ ...form, branch: e.target.value })}
-            options={["All Branches", "Head Office", "Kumasi", "Takoradi"]}
-          />
-        </MField>
-      </Modal>
+        roleOptions={roleOptions}
+        onCreated={() => void refreshBackendData(searchKey, fetchUsers)}
+      />
+
+      {manageUser && (
+        <ManageUserRolesDialog
+          user={manageUser}
+          roleOptions={roleOptions}
+          onClose={() => setManageUser(null)}
+          onChanged={() => void refreshBackendData(searchKey, fetchUsers)}
+        />
+      )}
     </>
+  );
+}
+
+function linkBtnStyle(color: string): React.CSSProperties {
+  return {
+    background: "none",
+    border: "none",
+    color,
+    fontSize: 13,
+    fontWeight: 300,
+    cursor: "pointer",
+    padding: 0,
+  };
+}
+
+function InviteUserDialog({
+  open,
+  onClose,
+  roleOptions,
+  onCreated,
+}: {
+  open: boolean;
+  onClose: () => void;
+  roleOptions: RoleDto[];
+  onCreated: () => void;
+}) {
+  const [form, setForm] = useState({
+    firstName: "",
+    lastName: "",
+    email: "",
+    temporaryPassword: "",
+    defaultRole: "",
+  });
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  function close() {
+    setErr(null);
+    setForm({ firstName: "", lastName: "", email: "", temporaryPassword: "", defaultRole: "" });
+    onClose();
+  }
+
+  async function submit() {
+    if (!form.email.trim() || !form.temporaryPassword.trim()) {
+      setErr("Email and a temporary password are required.");
+      return;
+    }
+    setErr(null);
+    setSaving(true);
+    try {
+      const result = await adminUsersApi.create({
+        email: form.email.trim(),
+        temporaryPassword: form.temporaryPassword,
+        firstName: form.firstName.trim() || undefined,
+        lastName: form.lastName.trim() || undefined,
+        defaultRole: form.defaultRole || undefined,
+      });
+      if (!result) throw new Error("Backend is not reachable right now.");
+      toast.success(`Invited ${result.email}.`);
+      onCreated();
+      close();
+    } catch (submitErr) {
+      setErr(apiErrorMessage(submitErr, "Something went wrong inviting this user."));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={close}
+      title="Invite User"
+      maxWidth={460}
+      footer={
+        <>
+          <Button variant="outline" onClick={close} disabled={saving}>
+            Cancel
+          </Button>
+          <Button variant="success" onClick={() => void submit()} disabled={saving}>
+            {saving ? "Sending…" : "Send Invite"}
+          </Button>
+        </>
+      }
+    >
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+        <MField label="First Name">
+          <MInput
+            value={form.firstName}
+            onChange={(e) => setForm({ ...form, firstName: e.target.value })}
+          />
+        </MField>
+        <MField label="Last Name">
+          <MInput
+            value={form.lastName}
+            onChange={(e) => setForm({ ...form, lastName: e.target.value })}
+          />
+        </MField>
+      </div>
+      <MField label="Email *">
+        <MInput
+          type="email"
+          value={form.email}
+          onChange={(e) => setForm({ ...form, email: e.target.value })}
+        />
+      </MField>
+      <MField label="Temporary Password *">
+        <MInput
+          type="text"
+          value={form.temporaryPassword}
+          onChange={(e) => setForm({ ...form, temporaryPassword: e.target.value })}
+          placeholder="User is forced to change this on first login"
+        />
+      </MField>
+      <MField label="Default Role">
+        <MSelect
+          value={form.defaultRole}
+          onChange={(e) => setForm({ ...form, defaultRole: e.target.value })}
+          options={[
+            { value: "", label: "None" },
+            ...roleOptions.map((r) => ({ value: r.name, label: r.alias || r.name })),
+          ]}
+        />
+      </MField>
+      {err && <ErrorBanner message={err} />}
+    </Modal>
+  );
+}
+
+function ManageUserRolesDialog({
+  user,
+  roleOptions,
+  onClose,
+  onChanged,
+}: {
+  user: AdminUserSummaryDto;
+  roleOptions: RoleDto[];
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const detailKey = `admin:user-detail:${user.id}`;
+  const { data: detail } = useBackendData<AdminUserDto | undefined>(detailKey, () =>
+    adminUsersApi.get(user.id),
+  );
+  const [pendingRoleId, setPendingRoleId] = useState<string | null>(null);
+
+  async function toggleRole(role: RoleDto, assigned: boolean) {
+    setPendingRoleId(role.id);
+    try {
+      if (assigned) await adminUsersApi.removeRole(user.id, role.id);
+      else await adminUsersApi.assignRole(user.id, role.id);
+      await refreshBackendData(detailKey, () => adminUsersApi.get(user.id));
+      onChanged();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      setPendingRoleId(null);
+    }
+  }
+
+  return (
+    <Modal open onClose={onClose} title={`Manage Roles — ${userName(user)}`} maxWidth={420}>
+      {!detail ? (
+        <div style={{ fontSize: 13, color: tokens.textMuted, padding: "8px 0" }}>Loading…</div>
+      ) : roleOptions.length === 0 ? (
+        <div style={{ fontSize: 13, color: tokens.textMuted, padding: "8px 0" }}>
+          No roles exist yet — create one in Roles &amp; Permissions first.
+        </div>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+          {roleOptions.map((role) => {
+            const assigned = detail.roleIds.includes(role.id);
+            return (
+              <label
+                key={role.id}
+                className="flex items-center justify-between"
+                style={{
+                  padding: "10px 4px",
+                  borderBottom: `1px solid ${tokens.border}`,
+                  cursor: pendingRoleId ? "default" : "pointer",
+                  fontSize: 13,
+                  color: "#16233F",
+                }}
+              >
+                <span>
+                  {role.alias || role.name}
+                  {role.description && (
+                    <span style={{ color: tokens.textMuted, fontSize: 12 }}>
+                      {" "}
+                      — {role.description}
+                    </span>
+                  )}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={assigned}
+                  disabled={pendingRoleId === role.id}
+                  onChange={() => void toggleRole(role, assigned)}
+                />
+              </label>
+            );
+          })}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function ErrorBanner({ message }: { message: string }) {
+  return (
+    <div
+      style={{
+        background: "#FEF3F2",
+        border: "1px solid #FECDCA",
+        color: "#B42318",
+        borderRadius: 8,
+        padding: "8px 12px",
+        fontSize: 12,
+      }}
+    >
+      {message}
+    </div>
   );
 }
 
 /* ============== Roles & Permissions Tab ============== */
 
-const ROLES = [
-  {
-    name: "Super Admin",
-    desc: "Full system access, all modules",
-    perms: 6,
-    color: "#002663",
-    bg: "#EAF0FB",
-  },
-  {
-    name: "Branch Manager",
-    desc: "Branch-level oversight, approve transactions",
-    perms: 4,
-    color: "#3551A4",
-    bg: "#EEF2FB",
-  },
-  {
-    name: "Loan Officer",
-    desc: "Loans module read/write, no admin",
-    perms: 3,
-    color: "#0F6E56",
-    bg: "#E1F5EE",
-  },
-  {
-    name: "Teller",
-    desc: "Savings, withdrawals, account lookup",
-    perms: 2,
-    color: "#B45309",
-    bg: "#FFFBEB",
-  },
-];
-
-const MATRIX: { module: string; perms: [boolean, boolean, boolean, boolean] }[] = [
-  { module: "Loans", perms: [true, true, true, false] },
-  { module: "Savings", perms: [true, true, false, true] },
-  { module: "Cooperative", perms: [true, true, false, false] },
-  { module: "Reports", perms: [true, true, false, false] },
-  { module: "Administration", perms: [true, false, false, false] },
-];
+const ROLE_CARD_COLORS = ["#002663", "#3551A4", "#0F6E56", "#B45309", "#7C3AED", "#DC2626"];
+const PERMISSIONS_KEY = "admin:permissions";
 
 function RolesTab() {
+  const { data: roles } = useBackendData(ROLES_KEY, () => rolesApi.list({ size: 200 }));
+  const { data: permissions } = useBackendData(PERMISSIONS_KEY, () =>
+    permissionsApi.list({ size: 200 }),
+  );
+
+  const [roleDialog, setRoleDialog] = useState<"new" | RoleDto | null>(null);
+  const [permDialogOpen, setPermDialogOpen] = useState(false);
+  const [busyCell, setBusyCell] = useState<string | null>(null);
+
+  async function togglePermission(role: RoleDto, perm: PermissionDto, assigned: boolean) {
+    const cellKey = `${role.id}:${perm.id}`;
+    setBusyCell(cellKey);
+    try {
+      if (assigned) await rolesApi.removePermission(role.id, perm.id);
+      else await rolesApi.assignPermission(role.id, perm.id);
+      await refreshBackendData(ROLES_KEY, () => rolesApi.list({ size: 200 }));
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      setBusyCell(null);
+    }
+  }
+
+  async function deletePermission(perm: PermissionDto) {
+    try {
+      await permissionsApi.remove(perm.id);
+      toast.success(`Deleted permission "${perm.name}".`);
+      await Promise.all([
+        refreshBackendData(PERMISSIONS_KEY, () => permissionsApi.list({ size: 200 })),
+        refreshBackendData(ROLES_KEY, () => rolesApi.list({ size: 200 })),
+      ]);
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    }
+  }
+
+  const roleRows = roles ?? [];
+  const permRows = permissions ?? [];
+
   return (
     <>
       <SectionHeader
-        title="Roles & Permissions"
+        title="Roles"
         right={
-          <Button variant="success" onClick={() => toast.info("New role")} icon={<Plus size={14} />}>
+          <Button variant="success" onClick={() => setRoleDialog("new")} icon={<Plus size={14} />}>
             New role
           </Button>
         }
       />
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(2, 1fr)",
-          gap: 16,
-          marginBottom: 20,
-        }}
-      >
-        {ROLES.map((r) => (
-          <div key={r.name} style={{ ...cardStyle, padding: 20 }}>
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "flex-start",
-                marginBottom: 10,
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                <div
-                  style={{
-                    width: 38,
-                    height: 38,
-                    borderRadius: 10,
-                    background: r.bg,
-                    color: r.color,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <Shield size={18} />
-                </div>
-                <div>
-                  <div style={{ fontSize: 15, fontWeight: 100, color: "#16233F" }}>{r.name}</div>
-                  <div style={{ fontSize: 12, color: "#5B6A86", marginTop: 2 }}>{r.desc}</div>
-                </div>
-              </div>
-              <button
-                onClick={() => toast.info(`Edit ${r.name}`)}
+      {!roles ? (
+        <div style={{ fontSize: 13, color: tokens.textMuted, marginBottom: 20 }}>Loading…</div>
+      ) : roleRows.length === 0 ? (
+        <div style={{ ...cardStyle, padding: 24, textAlign: "center", marginBottom: 20 }}>
+          <div style={{ fontSize: 13, color: tokens.textMuted }}>No roles yet.</div>
+        </div>
+      ) : (
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(2, 1fr)",
+            gap: 16,
+            marginBottom: 20,
+          }}
+        >
+          {roleRows.map((r, i) => (
+            <div key={r.id} style={{ ...cardStyle, padding: 20 }}>
+              <div
                 style={{
-                  background: "none",
-                  border: "none",
-                  color: "#002663",
-                  fontSize: 13,
-                  fontWeight: 300,
-                  cursor: "pointer",
-                  padding: 0,
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "flex-start",
+                  marginBottom: 10,
                 }}
               >
-                Edit
-              </button>
-            </div>
-            <div style={{ fontSize: 12, color: "#5B6A86", marginTop: 8 }}>
-              {r.perms} permissions
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <TableCard title="Permissions Matrix">
-        <Table>
-          <THead>
-            <Th>Module</Th>
-            {ROLES.map((r) => (
-              <Th key={r.name} align="center">
-                {r.name}
-              </Th>
-            ))}
-          </THead>
-          <tbody>
-            {MATRIX.map((row) => (
-              <Tr key={row.module} hover>
-                <Td style={{ fontWeight: 300 }}>{row.module}</Td>
-                {row.perms.map((on, i) => (
-                  <Td
-                    key={i}
-                    align="center"
+                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                  <div
                     style={{
-                      fontSize: 16,
-                      color: on ? "#067647" : tokens.border,
-                      fontWeight: 100,
+                      width: 38,
+                      height: 38,
+                      borderRadius: 10,
+                      background: `${ROLE_CARD_COLORS[i % ROLE_CARD_COLORS.length]}1A`,
+                      color: ROLE_CARD_COLORS[i % ROLE_CARD_COLORS.length],
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
                     }}
                   >
-                    {on ? "✓" : "-"}
+                    <Shield size={18} />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 15, fontWeight: 100, color: "#16233F" }}>
+                      {r.alias || r.name}
+                    </div>
+                    <div style={{ fontSize: 12, color: "#5B6A86", marginTop: 2 }}>
+                      {r.description || "No description"}
+                    </div>
+                  </div>
+                </div>
+                <button onClick={() => setRoleDialog(r)} style={linkBtnStyle("#002663")}>
+                  Edit
+                </button>
+              </div>
+              <div style={{ fontSize: 12, color: "#5B6A86", marginTop: 8 }}>
+                {r.permissionIds.length} permission{r.permissionIds.length === 1 ? "" : "s"}
+                {!r.active && " · Inactive"}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <SectionHeader
+        title="Permission Matrix"
+        right={
+          <Button
+            variant="outline"
+            onClick={() => setPermDialogOpen(true)}
+            icon={<Plus size={14} />}
+          >
+            New permission
+          </Button>
+        }
+      />
+      {!permissions || !roles ? (
+        <div style={{ fontSize: 13, color: tokens.textMuted, marginBottom: 20 }}>Loading…</div>
+      ) : permRows.length === 0 ? (
+        <div style={{ ...cardStyle, padding: 24, textAlign: "center", marginBottom: 20 }}>
+          <div style={{ fontSize: 13, color: tokens.textMuted }}>
+            No permissions defined yet — create one to start building the matrix.
+          </div>
+        </div>
+      ) : roleRows.length === 0 ? (
+        <div style={{ ...cardStyle, padding: 24, textAlign: "center", marginBottom: 20 }}>
+          <div style={{ fontSize: 13, color: tokens.textMuted }}>
+            Create a role above to assign permissions to it.
+          </div>
+        </div>
+      ) : (
+        <TableCard title="Permissions Matrix">
+          <Table>
+            <THead>
+              <Th>Permission</Th>
+              {roleRows.map((r) => (
+                <Th key={r.id} align="center">
+                  {r.alias || r.name}
+                </Th>
+              ))}
+              <Th align="right">Remove</Th>
+            </THead>
+            <tbody>
+              {permRows.map((perm) => (
+                <Tr key={perm.id} hover>
+                  <Td style={{ fontWeight: 300 }}>
+                    {perm.name}
+                    {perm.description && (
+                      <div style={{ fontSize: 11, color: tokens.textMuted }}>
+                        {perm.description}
+                      </div>
+                    )}
                   </Td>
-                ))}
-              </Tr>
-            ))}
-          </tbody>
-        </Table>
-      </TableCard>
+                  {roleRows.map((role) => {
+                    const assigned = role.permissionIds.includes(perm.id);
+                    const cellKey = `${role.id}:${perm.id}`;
+                    return (
+                      <Td key={role.id} align="center">
+                        <input
+                          type="checkbox"
+                          checked={assigned}
+                          disabled={busyCell === cellKey}
+                          onChange={() => void togglePermission(role, perm, assigned)}
+                        />
+                      </Td>
+                    );
+                  })}
+                  <Td align="right">
+                    <button
+                      onClick={() => void deletePermission(perm)}
+                      aria-label={`Delete ${perm.name}`}
+                      style={{ ...linkBtnStyle("#D92D20"), display: "inline-flex" }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </Td>
+                </Tr>
+              ))}
+            </tbody>
+          </Table>
+        </TableCard>
+      )}
+
+      {roleDialog && (
+        <RoleDialog
+          role={roleDialog === "new" ? null : roleDialog}
+          onClose={() => setRoleDialog(null)}
+          onSaved={() => void refreshBackendData(ROLES_KEY, () => rolesApi.list({ size: 200 }))}
+        />
+      )}
+      <PermissionDialog
+        open={permDialogOpen}
+        onClose={() => setPermDialogOpen(false)}
+        onSaved={() =>
+          void refreshBackendData(PERMISSIONS_KEY, () => permissionsApi.list({ size: 200 }))
+        }
+      />
     </>
+  );
+}
+
+function RoleDialog({
+  role,
+  onClose,
+  onSaved,
+}: {
+  role: RoleDto | null;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [form, setForm] = useState({
+    name: role?.name ?? "",
+    alias: role?.alias ?? "",
+    description: role?.description ?? "",
+  });
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function submit() {
+    if (!form.name.trim()) {
+      setErr("Role name is required.");
+      return;
+    }
+    setErr(null);
+    setSaving(true);
+    try {
+      const body = {
+        name: form.name.trim(),
+        alias: form.alias.trim() || undefined,
+        description: form.description.trim() || undefined,
+      };
+      const result = role ? await rolesApi.update(role.id, body) : await rolesApi.create(body);
+      if (!result) throw new Error("Backend is not reachable right now.");
+      toast.success(`Role "${result.alias || result.name}" saved.`);
+      onSaved();
+      onClose();
+    } catch (submitErr) {
+      setErr(apiErrorMessage(submitErr, "Something went wrong saving this role."));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={role ? "Edit Role" : "New Role"}
+      maxWidth={420}
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button variant="success" onClick={() => void submit()} disabled={saving}>
+            {saving ? "Saving…" : "Save"}
+          </Button>
+        </>
+      }
+    >
+      <MField label="Name *">
+        <MInput
+          value={form.name}
+          onChange={(e) => setForm({ ...form, name: e.target.value.toUpperCase() })}
+          placeholder="e.g. LOAN_OFFICER"
+        />
+      </MField>
+      <MField label="Display Name">
+        <MInput
+          value={form.alias}
+          onChange={(e) => setForm({ ...form, alias: e.target.value })}
+          placeholder="e.g. Loan Officer"
+        />
+      </MField>
+      <MField label="Description">
+        <MInput
+          value={form.description}
+          onChange={(e) => setForm({ ...form, description: e.target.value })}
+        />
+      </MField>
+      {err && <ErrorBanner message={err} />}
+    </Modal>
+  );
+}
+
+function PermissionDialog({
+  open,
+  onClose,
+  onSaved,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [form, setForm] = useState({ name: "", description: "" });
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  function close() {
+    setErr(null);
+    setForm({ name: "", description: "" });
+    onClose();
+  }
+
+  async function submit() {
+    if (!form.name.trim()) {
+      setErr("Permission name is required.");
+      return;
+    }
+    setErr(null);
+    setSaving(true);
+    try {
+      const result = await permissionsApi.create({
+        name: form.name.trim(),
+        description: form.description.trim() || undefined,
+      });
+      if (!result) throw new Error("Backend is not reachable right now.");
+      toast.success(`Permission "${result.name}" created.`);
+      onSaved();
+      close();
+    } catch (submitErr) {
+      setErr(apiErrorMessage(submitErr, "Something went wrong creating this permission."));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={close}
+      title="New Permission"
+      maxWidth={420}
+      footer={
+        <>
+          <Button variant="outline" onClick={close} disabled={saving}>
+            Cancel
+          </Button>
+          <Button variant="success" onClick={() => void submit()} disabled={saving}>
+            {saving ? "Saving…" : "Create"}
+          </Button>
+        </>
+      }
+    >
+      <MField label="Name *">
+        <MInput
+          value={form.name}
+          onChange={(e) => setForm({ ...form, name: e.target.value })}
+          placeholder="e.g. loans.view"
+        />
+      </MField>
+      <MField label="Description">
+        <MInput
+          value={form.description}
+          onChange={(e) => setForm({ ...form, description: e.target.value })}
+        />
+      </MField>
+      {err && <ErrorBanner message={err} />}
+    </Modal>
   );
 }
 
 /* ============== Audit Log Tab ============== */
 
-const AUDIT_ROWS = [
-  {
-    ts: "22 Jun 2026 09:14",
-    user: "Kwame Asante",
-    action: "Login",
-    module: "System",
-    rec: "-",
-    ip: "197.255.32.1",
-    status: "Success" as const,
-  },
-  {
-    ts: "22 Jun 2026 09:02",
-    user: "Kofi Boateng",
-    action: "Created loan application",
-    module: "Loans",
-    rec: "LN-20260044",
-    ip: "197.255.32.4",
-    status: "Success" as const,
-  },
-  {
-    ts: "21 Jun 2026 17:32",
-    user: "Abena Mensah",
-    action: "Approved disbursement",
-    module: "Loans",
-    rec: "LN-20260039",
-    ip: "10.0.0.12",
-    status: "Success" as const,
-  },
-  {
-    ts: "21 Jun 2026 16:55",
-    user: "Ama Darko",
-    action: "Posted savings deposit",
-    module: "Savings",
-    rec: "SAV-00871",
-    ip: "10.0.0.15",
-    status: "Success" as const,
-  },
-  {
-    ts: "21 Jun 2026 15:10",
-    user: "Kwame Asante",
-    action: "Updated policy rule",
-    module: "Administration",
-    rec: "POL-007",
-    ip: "197.255.32.1",
-    status: "Success" as const,
-  },
-  {
-    ts: "20 Jun 2026 11:45",
-    user: "Yaw Owusu",
-    action: "Export report",
-    module: "Reports",
-    rec: "RPT-2026-06",
-    ip: "197.255.32.8",
-    status: "Success" as const,
-  },
-  {
-    ts: "20 Jun 2026 09:30",
-    user: "Efua Tetteh",
-    action: "Failed login attempt",
-    module: "System",
-    rec: "-",
-    ip: "41.66.10.5",
-    status: "Failed" as const,
-  },
-  {
-    ts: "19 Jun 2026 14:22",
-    user: "Kofi Boateng",
-    action: "Updated member record",
-    module: "Cooperative",
-    rec: "MEM-00124",
-    ip: "197.255.32.4",
-    status: "Success" as const,
-  },
-];
-
 function AuditTab() {
-  const [q, setQ] = useState("");
-  const [mod, setMod] = useState("All");
-
-  const rows = AUDIT_ROWS.filter((r) => {
-    if (mod !== "All" && r.module !== mod) return false;
-    if (q && !`${r.user} ${r.action}`.toLowerCase().includes(q.toLowerCase())) return false;
-    return true;
-  });
-
   return (
     <>
-      <SectionHeader
-        title="Audit Log"
-        right={
-          <div style={{ display: "flex", gap: 8 }}>
-            <Button
-              variant="outline"
-              onClick={() => toast.info("Pick date range")}
-              icon={<Calendar size={14} />}
-            >
-              Last 7 days ▾
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => toast.success("Audit log exported")}
-              icon={<Download size={14} />}
-            >
-              Export
-            </Button>
-          </div>
-        }
-      />
-      <div style={{ display: "flex", gap: 10, marginBottom: 12 }}>
-        <div style={{ position: "relative", flex: 1, maxWidth: 360 }}>
-          <Search
-            size={14}
-            style={{
-              position: "absolute",
-              left: 12,
-              top: "50%",
-              transform: "translateY(-50%)",
-              color: "#5B6A86",
-            }}
-          />
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search by user or action…"
-            style={{
-              width: "100%",
-              border: `1px solid ${tokens.border}`,
-              borderRadius: 8,
-              padding: "9px 12px 9px 34px",
-              fontSize: 13,
-              fontFamily: FONTS.body,
-              color: "#16233F",
-              outline: "none",
-              background: "#fff",
-            }}
-          />
+      <SectionHeader title="Audit Log" />
+      <div style={{ ...cardStyle, padding: 48, textAlign: "center" }}>
+        <div style={{ fontSize: 14, color: tokens.textMuted }}>
+          No audit log endpoint exists on the backend yet — nothing to show here honestly until one
+          does.
         </div>
-        <select
-          value={mod}
-          onChange={(e) => setMod(e.target.value)}
-          style={{
-            border: `1px solid ${tokens.border}`,
-            borderRadius: 8,
-            padding: "9px 12px",
-            fontSize: 13,
-            fontFamily: FONTS.body,
-            color: "#16233F",
-            background: "#fff",
-            cursor: "pointer",
-          }}
-        >
-          {["All", "Loans", "Savings", "Cooperative", "Reports", "Administration", "System"].map(
-            (m) => (
-              <option key={m}>{m}</option>
-            ),
-          )}
-        </select>
       </div>
-
-      <TableCard title="Audit Log">
-        <Table>
-          <THead>
-            <Th>Timestamp</Th>
-            <Th>User</Th>
-            <Th>Action</Th>
-            <Th>Module</Th>
-            <Th>Record ID</Th>
-            <Th>IP Address</Th>
-            <Th>Status</Th>
-          </THead>
-          <tbody>
-            {rows.map((r, i) => (
-              <Tr key={i} hover>
-                <Td muted style={{ whiteSpace: "nowrap" }}>
-                  {r.ts}
-                </Td>
-                <Td style={{ fontWeight: 300 }}>{r.user}</Td>
-                <Td>{r.action}</Td>
-                <Td>{r.module}</Td>
-                <Td style={{ fontFamily: FONTS.mono, fontSize: 12, color: "#4A5878" }}>{r.rec}</Td>
-                <Td style={{ fontFamily: FONTS.mono, fontSize: 12, color: "#4A5878" }}>{r.ip}</Td>
-                <Td>
-                  <StatusPill status={r.status} />
-                </Td>
-              </Tr>
-            ))}
-          </tbody>
-        </Table>
-      </TableCard>
     </>
   );
 }

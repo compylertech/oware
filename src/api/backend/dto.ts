@@ -1009,3 +1009,79 @@ export type CreateShareProductDto = {
 export type UpdateSavingsProductDto = Partial<CreateSavingsProductDto>;
 export type UpdateLoanProductDto = Partial<CreateLoanProductDto>;
 export type UpdateShareProductDto = Partial<CreateShareProductDto>;
+
+// ── Administration (Users / Roles / Permissions) ────────────────────────────
+// GET/POST/PUT/DELETE /api/v1/users | /roles | /permissions - verified
+// against a live instance. `defaultRole` is a free-text label set at
+// creation; it is NOT the same as `roleIds` - assigning a role that actually
+// grants permissions requires the separate POST .../roles/{roleId} call.
+export type AdminUserDto = {
+  id: string;
+  email: string;
+  firstName?: string | null;
+  lastName?: string | null;
+  phoneNumber?: string | null;
+  identificationNumber?: string | null;
+  gender?: "MALE" | "FEMALE" | "UNSPECIFIED";
+  dateOfBirth?: string | null;
+  active: boolean;
+  defaultRole?: string | null;
+  roleIds: string[];
+  groupIds: string[];
+};
+
+// GET /users (search) row shape - a lighter projection than AdminUserDto
+// (no phone/identification/dob/roleIds/groupIds), verified live.
+export type AdminUserSummaryDto = {
+  id: string;
+  email: string;
+  firstName?: string | null;
+  lastName?: string | null;
+  active: boolean;
+  defaultRole?: string | null;
+};
+
+export type CreateAdminUserDto = {
+  email: string;
+  temporaryPassword: string;
+  firstName?: string;
+  lastName?: string;
+  phoneNumber?: string;
+  identificationNumber?: string;
+  gender?: "MALE" | "FEMALE" | "UNSPECIFIED";
+  dateOfBirth?: string;
+  defaultRole?: string;
+};
+
+// Role/group/active are deliberately excluded from this payload server-side
+// to prevent self-escalation - use assignRole/removeRole and
+// activate/deactivate instead.
+export type UpdateAdminUserDto = {
+  firstName?: string;
+  lastName?: string;
+  phoneNumber?: string;
+  identificationNumber?: string;
+  gender?: "MALE" | "FEMALE" | "UNSPECIFIED";
+  dateOfBirth?: string;
+};
+
+export type RoleDto = {
+  id: string;
+  name: string;
+  alias?: string | null;
+  description?: string | null;
+  active: boolean;
+  permissionIds: string[];
+};
+
+export type CreateRoleDto = { name: string; alias?: string; description?: string };
+export type UpdateRoleDto = { name?: string; alias?: string; description?: string };
+
+export type PermissionDto = {
+  id: string;
+  name: string;
+  description?: string | null;
+};
+
+export type CreatePermissionDto = { name: string; description?: string };
+export type UpdatePermissionDto = { name?: string; description?: string };

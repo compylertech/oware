@@ -208,6 +208,11 @@ function LoanDetail() {
     loanAccountsApi.repaymentScheduleDetailed(loanId, { limit: 500, offset: 0 }),
   );
   const periods = schedule?.periods ?? [];
+  // Next Due / Maturity aren't fields the backend returns anywhere - both are
+  // derived from the schedule already being fetched for the Repayment
+  // Schedule tab (first not-yet-paid period; the last period of all).
+  const nextDuePeriod = periods.find((p) => p.status !== "Paid");
+  const maturityPeriod = periods[periods.length - 1];
   const scheduleTotalPages = Math.max(1, Math.ceil(periods.length / schedulePageSize));
   const scheduleCurrentPage = Math.min(schedulePage, scheduleTotalPages);
   const schedulePageRows = periods.slice(
@@ -401,6 +406,15 @@ function LoanDetail() {
                 label="Repayments"
                 value={loan.numberOfRepayments}
                 meta={`every ${loan.repaymentEvery} ${loan.repaymentFrequencyType}`}
+              />
+              <Chip
+                label="Next Due"
+                value={nextDuePeriod ? fmtDate(nextDuePeriod.dueDate) : "-"}
+                meta={nextDuePeriod ? fmtGHS(nextDuePeriod.total) : undefined}
+              />
+              <Chip
+                label="Maturity"
+                value={maturityPeriod ? fmtDate(maturityPeriod.dueDate) : "-"}
               />
             </div>
 
